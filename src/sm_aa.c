@@ -1489,7 +1489,7 @@ const uint16 *Shaktool_Instr_12(uint16 k, const uint16 *jp) {  // 0xAAE58F
   uint16 arg = jp[0];
 
   CalculateBlockContainingPixelPos(e->base.x_pos + arg, e->base.y_pos + 28);
-  if ((level_data[room_width_in_blocks + cur_block_index] & 0xF000) == 0xA000) {
+  if ((LevelDataAt(room_width_in_blocks + cur_block_index) & 0xF000) == 0xA000) {
     SpawnPLM(addr_kPlmHeader_D113);
     SpawnEprojWithRoomGfx(addr_kEproj_WreckedShipChozoSpikeFootsteps_1, arg);
   }
