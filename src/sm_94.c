@@ -176,19 +176,19 @@ static uint16 PostGrappleColl_Horiz_Slope_NonSquare(PostGrappleCollInfo *pgci, u
   if (!(samus_collision_direction & 1)) {
     if ((samus_x_pos >> 4) != SnesModulus(cur_block_index, room_width_in_blocks))
       return -1;
-    if ((BTS[k] & 0x40) == 0)
+    if ((BtsAt(k) & 0x40) == 0)
       return PostGrappleColl_Horiz_Solid(pgci);
-    uint16 v3 = samus_y_pos ^ (BTS[k] & 0x80 ? 0xF : 0);
-    uint16 v4 = 16 * (BTS[k] & 0x1F) + (v3 & 0xF);
+    uint16 v3 = samus_y_pos ^ (BtsAt(k) & 0x80 ? 0xF : 0);
+    uint16 v4 = 16 * (BtsAt(k) & 0x1F) + (v3 & 0xF);
     int16 result = (kAlignPos_Tab1[v4] & 0x1F) - (pgci->pgci_r32 & 0xF) - 1;
     return (result >= 0) ? result : -1;
   } else {
     if ((samus_x_pos >> 4) != SnesModulus(cur_block_index, room_width_in_blocks))
       return -1;
-    if (BTS[k] & 0x40)
+    if (BtsAt(k) & 0x40)
       return PostGrappleColl_Horiz_Solid(pgci);
-    uint16 v6 = samus_y_pos ^ (BTS[k] & 0x80 ? 0xF : 0);
-    uint16 v7 = 16 * (BTS[k] & 0x1F) + (v6 & 0xF);
+    uint16 v6 = samus_y_pos ^ (BtsAt(k) & 0x80 ? 0xF : 0);
+    uint16 v7 = 16 * (BtsAt(k) & 0x1F) + (v6 & 0xF);
     int16 result = (kAlignPos_Tab1[v7] & 0x1F) - (pgci->pgci_r32 & 0xF) - 1;
     return (result <= 0) ? ~result : -1;
   }
@@ -200,10 +200,10 @@ static uint16 PostGrappleColl_Vert_Slope_NonSquare(PostGrappleCollInfo *pgci, ui
     if ((samus_x_pos >> 4) != mod)
       return -1;
     uint16 temp_collision_DD4 = pgci->pgci_r32 & 0xF;
-    if (!(BTS[k] & 0x80))
+    if (!(BtsAt(k) & 0x80))
       return PostGrappleColl_Vert_Solid(pgci);
-    uint16 v4 = samus_x_pos ^ ((BTS[k] & 0x40) != 0 ? 0xf : 0);
-    uint16 v5 = 16 * (BTS[k] & 0x1F) + (v4 & 0xF);
+    uint16 v4 = samus_x_pos ^ ((BtsAt(k) & 0x40) != 0 ? 0xf : 0);
+    uint16 v5 = 16 * (BtsAt(k) & 0x1F) + (v4 & 0xF);
     uint16 result = (kAlignYPos_Tab0[v5] & 0x1F) - temp_collision_DD4 - 1;
     return ((int16)result >= 0) ? result : -1;
   }
@@ -211,17 +211,17 @@ static uint16 PostGrappleColl_Vert_Slope_NonSquare(PostGrappleCollInfo *pgci, ui
   if ((samus_x_pos >> 4) != mod)
     return -1;
   uint16 temp_collision_DD4 = pgci->pgci_r32 & 0xF;
-  if (BTS[k] & 0x80)
+  if (BtsAt(k) & 0x80)
     return PostGrappleColl_Vert_Solid(pgci);
-  uint16 v8 = samus_x_pos ^ ((BTS[k] & 0x40) != 0 ? 0xf : 0);
-  uint16 v9 = 16 * (BTS[k] & 0x1F) + (v8 & 0xF);
+  uint16 v8 = samus_x_pos ^ ((BtsAt(k) & 0x40) != 0 ? 0xf : 0);
+  uint16 v9 = 16 * (BtsAt(k) & 0x1F) + (v8 & 0xF);
   uint16 v10 = (kAlignYPos_Tab0[v9] & 0x1F) - temp_collision_DD4 - 1;
   return ((int16)v10 <= 0) ? ~v10 : -1;
 }
 
 static uint16 PostGrappleColl_Horiz_Slope_Square(PostGrappleCollInfo *pgci, uint16 k) {  // 0x9481B8
-  uint16 temp_collision_DD4 = 4 * (BTS[k] & 0x1F);
-  uint16 temp_collision_DD6 = BTS[k] >> 6;
+  uint16 temp_collision_DD4 = 4 * (BtsAt(k) & 0x1F);
+  uint16 temp_collision_DD6 = BtsAt(k) >> 6;
   uint16 v1 = temp_collision_DD4 + (temp_collision_DD6 ^ ((pgci->pgci_r32 & 8) >> 3));
   if (!pgci->pgci_r26) {
     if (((samus_y_radius + samus_y_pos - 1) & 8) == 0) {
@@ -246,8 +246,8 @@ LABEL_10:
 }
 
 static uint16 PostGrappleColl_Vertical_Slope_Square(PostGrappleCollInfo *pgci, uint16 k) {  // 0x948230
-  uint16 temp_collision_DD4 = 4 * (BTS[k] & 0x1F);
-  uint16 temp_collision_DD6 = BTS[k] >> 6;
+  uint16 temp_collision_DD4 = 4 * (BtsAt(k) & 0x1F);
+  uint16 temp_collision_DD6 = BtsAt(k) >> 6;
   uint16 v1 = temp_collision_DD4 + (temp_collision_DD6 ^ ((pgci->pgci_r32 & 8) >> 2));
   if (!pgci->pgci_r26) {
     if (((samus_x_radius + samus_x_pos - 1) & 8) == 0) {
@@ -337,12 +337,12 @@ static Func_PostGrappleCollInfo_U16 *const kPostGrappleColl_Vert[16] = {
 
 static uint16 PostGrappleColl_Horiz(PostGrappleCollInfo *pgci, uint16 k) {
   cur_block_index = k >> 1;
-  return kPostGrappleColl_Horiz[(level_data[k >> 1] & 0xF000) >> 12](pgci);
+  return kPostGrappleColl_Horiz[(LevelDataAt(k >> 1) & 0xF000) >> 12](pgci);
 }
 
 static uint16 PostGrappleColl_Vert(PostGrappleCollInfo *pgci, uint16 k) {  // 0x948338
   cur_block_index = k >> 1;
-  return kPostGrappleColl_Vert[(level_data[k >> 1] & 0xF000) >> 12](pgci);
+  return kPostGrappleColl_Vert[(LevelDataAt(k >> 1) & 0xF000) >> 12](pgci);
 }
 
 static void PostGrappleCollisionDetect_Right(void) {  // 0x94834F
@@ -480,10 +480,10 @@ static uint8 BlockColl_Vert_Slope_NonSquare(CollInfo *ci, uint16 k) {  // 0x9486
   if (samus_collision_direction & 1) {
     if ((samus_x_pos >> 4) != SnesModulus(cur_block_index, room_width_in_blocks))
       return 0;
-    if (BTS[k] & 0x80)
+    if (BtsAt(k) & 0x80)
       return 0;
-    uint16 v10 = (BTS[k] & 0x40) != 0 ? samus_x_pos ^ 0xF : samus_x_pos;
-    uint16 v11 = 16 * (BTS[k] & 0x1F) + (v10 & 0xF);
+    uint16 v10 = (BtsAt(k) & 0x40) != 0 ? samus_x_pos ^ 0xF : samus_x_pos;
+    uint16 v11 = 16 * (BtsAt(k) & 0x1F) + (v10 & 0xF);
     int16 v12 = (kAlignYPos_Tab0[v11] & 0x1F) - ((samus_y_radius + ci->ci_r24 - 1) & 0xF) - 1;
     if (v12 <= 0) {
       int16 v13 = (ci->ci_r18_r20 >> 16) + v12;
@@ -497,10 +497,10 @@ static uint8 BlockColl_Vert_Slope_NonSquare(CollInfo *ci, uint16 k) {  // 0x9486
   } else {
     if ((samus_x_pos >> 4) != SnesModulus(cur_block_index, room_width_in_blocks))
       return 0;
-    if (!(BTS[k] & 0x80))
+    if (!(BtsAt(k) & 0x80))
       return 0;
-    uint16 v4 = (BTS[k] & 0x40) != 0 ? (samus_x_pos ^ 0xF) : (samus_x_pos);
-    uint16 v5 = 16 * (BTS[k] & 0x1F) + (v4 & 0xF);
+    uint16 v4 = (BtsAt(k) & 0x40) != 0 ? (samus_x_pos ^ 0xF) : (samus_x_pos);
+    uint16 v5 = 16 * (BtsAt(k) & 0x1F) + (v4 & 0xF);
     int16 v6 = (kAlignYPos_Tab0[v5] & 0x1F) - ((ci->ci_r24 - samus_y_radius) & 0xF ^ 0xF) - 1;
     if (v6 <= 0) {
       int16 v7 = (ci->ci_r18_r20 >> 16) + v6;
@@ -553,7 +553,7 @@ void Samus_AlignYPosSlope(void) {  // 0x9487F4
 
 static uint8 BlockColl_Horiz_Slope_Square(CollInfo *ci, uint16 a, uint16 k) {  // 0x948D2B
   uint16 temp_collision_DD4 = 4 * a;
-  uint16 temp_collision_DD6 = BTS[k] >> 6;
+  uint16 temp_collision_DD6 = BtsAt(k) >> 6;
   uint16 v2 = 4 * a + (temp_collision_DD6 ^ ((ci->ci_r32 & 8) >> 3));
   if (!ci->ci_r26) {
     if (((samus_y_radius + samus_y_pos - 1) & 8) == 0) {
@@ -589,7 +589,7 @@ LABEL_10:
 
 static uint8 BlockColl_Vert_Slope_Square(CollInfo *ci, uint16 a, uint16 k) {  // 0x948DBD
   uint16 temp_collision_DD4 = 4 * a;
-  uint16 temp_collision_DD6 = BTS[k] >> 6;
+  uint16 temp_collision_DD6 = BtsAt(k) >> 6;
   uint16 v2 = 4 * a + (temp_collision_DD6 ^ ((ci->ci_r32 & 8) >> 2));
   if (!ci->ci_r26) {
     if (((samus_x_radius + samus_x_pos - 1) & 8) == 0) {
@@ -1884,9 +1884,9 @@ uint8 BlockCollMissileVert(uint16 k) {  // 0x94A4D9
 }
 
 static uint8 BlockShotReact_Slope_NonSquare(CollInfo *ci, uint16 j, uint16 k) {  // 0x94A58F
-  uint16 v2 = (projectile_x_pos[j >> 1] & 0xf) ^ ((BTS[k] & 0x40) != 0 ? 0xf : 0);
-  uint16 v4 = (projectile_y_pos[j >> 1] & 0xf) ^ ((BTS[k] & 0x80) != 0 ? 0xf : 0);
-  uint16 v5 = kAlignYPos_Tab0[16 * (BTS[k] & 0x1F) + (v2 & 0xF)] & 0x1F;
+  uint16 v2 = (projectile_x_pos[j >> 1] & 0xf) ^ ((BtsAt(k) & 0x40) != 0 ? 0xf : 0);
+  uint16 v4 = (projectile_y_pos[j >> 1] & 0xf) ^ ((BtsAt(k) & 0x80) != 0 ? 0xf : 0);
+  uint16 v5 = kAlignYPos_Tab0[16 * (BtsAt(k) & 0x1F) + (v2 & 0xF)] & 0x1F;
   if ((int16)(v5 - v4) <= 0) {
     ci->ci_r38 = 0;
     ci->ci_r40 = 0;
@@ -1956,7 +1956,7 @@ uint8 BlockCollSpreadBomb(uint16 k) {  // 0x94A621
 
 static uint8 BlockShotReactVert_Slope_Square(CollInfo *ci, uint16 a, uint16 k) {  // 0x94A66A
   uint16 temp_collision_DD4 = 4 * a;
-  uint16 temp_collision_DD6 = BTS[k] >> 6;
+  uint16 temp_collision_DD6 = BtsAt(k) >> 6;
   uint16 v2 = 4 * a + (temp_collision_DD6 ^ ((ci->ci_r28 & 8) >> 3));
   int v3 = projectile_index >> 1;
   if (!ci->ci_r30) {
@@ -1987,7 +1987,7 @@ static uint8 BlockShotReactVert_Slope_Square(CollInfo *ci, uint16 a, uint16 k) {
 
 static uint8 BlockShotReactHoriz_Slope_Square(CollInfo *ci, uint16 a, uint16 k) {  // 0x94A71A
   uint16 temp_collision_DD4 = 4 * a;
-  uint16 temp_collision_DD6 = BTS[k] >> 6;
+  uint16 temp_collision_DD6 = BtsAt(k) >> 6;
   uint16 v2 = 4 * a + (temp_collision_DD6 ^ ((ci->ci_r28 & 8) >> 2));
   if (!ci->ci_r30) {
     if (!ci->ci_r26) {

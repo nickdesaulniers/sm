@@ -1924,7 +1924,7 @@ add_enemy:
     if (sign16(ED->ai_init))
       CallEnemyAi(ED->bank << 16 | ED->ai_init);
     if ((E->properties & 0x2000) != 0)
-      E->spritemap_pointer = addr_kSpritemap_Nothing_A0;
+      E->spritemap_pointer = (E->extra_properties & 4) ? addr_kExtendedSpritemap_Nothing_A0 : addr_kSpritemap_Nothing_A0;
     if (!varE26 || !--varE26) {
       cur_enemy_index = cur_enemy_index_backup;
       return new_enemy_index;
@@ -1963,11 +1963,11 @@ static void WriteEnemyOams(void) {  // 0xA0944A
   uint16 r3 = palette_index;
   uint16 r0 = E->vram_tiles_index;
   if ((E->extra_properties & 4) != 0) {
-    if ((int16)(E->spritemap_pointer + 0x8000) < 0)
-      Unreachable();
+    if (!sign16(E->spritemap_pointer))
+      return;
     int n = *RomPtrWithBank(E->bank, E->spritemap_pointer);
     uint16 v5 = E->spritemap_pointer + 2;
-    do {
+    for (; n; --n, v5 += 8) {
       ExtendedSpriteMap *ext = get_ExtendedSpriteMap(E->bank, v5);
       if (*(uint16 *)RomPtrWithBank(E->bank, ext->spritemap) == 0xFFFE) {
         x = x2 + ext->xpos;
@@ -1984,8 +1984,7 @@ static void WriteEnemyOams(void) {  // 0xA0944A
             DrawSpritemapWithBaseTile2(E->bank, ext->spritemap, x, y, r3, r0);
         }
       }
-      v5 += 8;
-    } while (--n);
+    }
   } else {
     enemy_processing_stage = 1;
     DrawSpritemapWithBaseTile(E->bank, E->spritemap_pointer, x, y, r3, r0);
@@ -2237,7 +2236,7 @@ static void EnemySamusCollHandler_Multibox(void) {  // 0xA09A5A
   uint16 samus_top_border_coll = samus_y_pos - samus_y_radius;
   int n = *RomPtrWithBank(E->bank, E->spritemap_pointer);
   uint16 enemy_spritemap_entry_pointer = E->spritemap_pointer + 2;
-  do {
+  for (; n; --n, enemy_spritemap_entry_pointer += 8) {
     ExtendedSpriteMap *ES = get_ExtendedSpriteMap(E->bank, enemy_spritemap_entry_pointer);
     uint16 coll_x_pos = ES->xpos + E->x_pos;
     uint16 coll_y_pos = ES->ypos + E->y_pos;
@@ -2252,8 +2251,7 @@ static void EnemySamusCollHandler_Multibox(void) {  // 0xA09A5A
         return;
       }
     }
-    enemy_spritemap_entry_pointer += 8;
-  } while (--n);
+  }
 }
 
 static void EprojCollHandler_Multibox(void) {  // 0xA09B7F
@@ -2271,7 +2269,7 @@ static void EprojCollHandler_Multibox(void) {  // 0xA09B7F
     if (!(v4 && (v4 & 0xF00) != 768 && (v4 & 0xF00) != 1280 && sign16((v4 & 0xF00) - 1792)))
       continue;
     if (!sign16(E->spritemap_pointer))
-      Unreachable();
+      return;
     const uint8 *esep = RomPtrWithBank(E->bank, E->spritemap_pointer);
     int n = esep[0];
     for(ExtendedSpriteMap *ES = (ExtendedSpriteMap *)(esep + 2); n; n--, ES++) {
@@ -2313,7 +2311,7 @@ static void EnemyBombCollHandler_Multibox(void) {  // 0xA09D23
     if (!(v4 && (v4 & 0xF00) == 1280 && !projectile_variables[pidx]))
       continue;
     if (!sign16(E->spritemap_pointer))
-      Unreachable();
+      return;
     const uint8 *esep = RomPtrWithBank(E->bank, E->spritemap_pointer);
     int n = GET_WORD(esep);
     for (ExtendedSpriteMap *ES = (ExtendedSpriteMap *)(esep + 2); n; n--, ES++) {
@@ -3282,7 +3280,7 @@ uint8 EnemyFunc_BBBF(uint16 k, int32 amt) {  // 0xA0BBBF
     j = E->x_width + i - 1;
   uint16 R34 = j;
   uint16 v4 = 2 * (prod + (j >> 4));
-  while ((level_data[v4 >> 1] & 0x8000) == 0) {
+  while ((LevelDataAt(v4 >> 1) & 0x8000) == 0) {
     v4 += room_width_in_blocks * 2;
     if ((--R26 & 0x8000) != 0)
       return 0;
@@ -3303,7 +3301,7 @@ uint8 EnemyFunc_BC76(uint16 k, int32 amt) {  // 0xA0BC76
   uint16 R34 = j;
   uint16 prod = Mult8x8(j >> 4, room_width_in_blocks);
   int16 v4 = (uint16)(E->x_pos - E->x_width) >> 4;
-  for (int i = 2 * (prod + v4); (level_data[i >> 1] & 0x8000) == 0; i += 2) {
+  for (int i = 2 * (prod + v4); (LevelDataAt(i >> 1) & 0x8000) == 0; i += 2) {
     if ((--R26 & 0x8000) != 0)
       return 0;
   }
@@ -3327,7 +3325,7 @@ uint8 EnemyFunc_BF8A(uint16 k, uint16 a, int32 amt) {  // 0xA0BF8A
   uint16 R34 = v4;
   uint16 prod = Mult8x8(v4 >> 4, room_width_in_blocks);
   int16 v6 = (uint16)(E->x_pos - E->x_width) >> 4;
-  for (int i = 2 * (prod + v6); (level_data[i >> 1] & 0x8000) == 0; i += 2) {
+  for (int i = 2 * (prod + v6); (LevelDataAt(i >> 1) & 0x8000) == 0; i += 2) {
     if ((--R26 & 0x8000) != 0)
       return 0;
   }
@@ -3486,7 +3484,7 @@ static uint8 EnemyBlockCollHorizReact_Slope_Square(EnemyBlockCollInfo *ebci, uin
   EnemyData *E = gEnemyData(cur_enemy_index);
 
   uint16 temp_collision_DD4 = 4 * a;
-  uint16 temp_collision_DD6 = BTS[k] >> 6;
+  uint16 temp_collision_DD6 = BtsAt(k) >> 6;
   uint16 i = 4 * a + (temp_collision_DD6 ^ ((ebci->ebci_r26 & 8) >> 3));
   if (!ebci->ebci_r28) {
     if (((LOBYTE(E->y_height) + LOBYTE(E->y_pos) - 1) & 8) == 0)
@@ -3504,7 +3502,7 @@ LABEL_7:
 static uint8 EnemyBlockCollVertReact_Slope_Square(EnemyBlockCollInfo *ebci, uint16 a, uint16 k) {  // 0xA0C3B2
   EnemyData *E = gEnemyData(cur_enemy_index);
   uint16 temp_collision_DD4 = 4 * a;
-  uint16 temp_collision_DD6 = BTS[k] >> 6;
+  uint16 temp_collision_DD6 = BtsAt(k) >> 6;
   uint16 i = 4 * a + (temp_collision_DD6 ^ ((ebci->ebci_r26 & 8) >> 2));
   if (!ebci->ebci_r28) {
     if (((LOBYTE(E->x_width) + LOBYTE(E->x_pos) - 1) & 8) == 0)
@@ -3551,8 +3549,8 @@ static uint8 EnemyBlockCollVertReact_Slope_NonSquare(EnemyBlockCollInfo *ebci) {
     if (v11 != mod)
       return 0;
     uint16 temp_collision_DD4 = (ebci->ebci_r24 - E->y_height) & 0xF ^ 0xF;
-    uint16 temp_collision_DD6 = 16 * (BTS[v1] & 0x1F);
-    v12 = BTS[v1] << 8;
+    uint16 temp_collision_DD6 = 16 * (BtsAt(v1) & 0x1F);
+    v12 = BtsAt(v1) << 8;
     if (v12 < 0
         && ((v12 & 0x4000) != 0 ? (x_pos = E->x_pos ^ 0xF) : (x_pos = E->x_pos),
         (v14 = temp_collision_DD6 + (x_pos & 0xF),
@@ -3568,8 +3566,8 @@ static uint8 EnemyBlockCollVertReact_Slope_NonSquare(EnemyBlockCollInfo *ebci) {
     if (v3 != mod)
       return 0;
     uint16 temp_collision_DD4 = (E->y_height + ebci->ebci_r24 - 1) & 0xF;
-    uint16 temp_collision_DD6 = 16 * (BTS[v1] & 0x1F);
-    v5 = BTS[v1] << 8;
+    uint16 temp_collision_DD6 = 16 * (BtsAt(v1) & 0x1F);
+    v5 = BtsAt(v1) << 8;
     if (v5 >= 0
       && ((v5 & 0x4000) != 0 ? (v6 = E->x_pos ^ 0xF) : (v6 = E->x_pos),
       (v7 = temp_collision_DD6 + (v6 & 0xF),

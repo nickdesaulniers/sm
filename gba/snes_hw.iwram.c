@@ -343,6 +343,9 @@ static const uint8_t *ABusSpan(uint8_t bank, uint16_t a, uint32_t count) {
 // the cartridge then reads sequentially, which is several times faster
 // than a load at a time.
 static void CopyBytes(void *dst, const uint8_t *src, uint32_t bytes) {
+  // A zero DMA3 count transfers 65536 halfwords on the GBA.
+  if (!bytes)
+    return;
   if (!(((uintptr_t)dst | (uintptr_t)src) & 1)) {
     REG_DMASAD(3) = (uintptr_t)src;
     REG_DMADAD(3) = (uintptr_t)dst;
@@ -565,11 +568,7 @@ ROM_CODE static bool FastDmaRare(SnesDmaChannel *c, int what, const uint8_t *src
     h->cgram_changed = ~0u;
   } else if (what == kOamBytes) {
     oam_prev_blocks = 0;
-    uint32_t low = h->oam_addr < 0x200 ? 0x200 - h->oam_addr : 0;
-    if (low > count)
-      low = count;
-    CopyBytes(&g_oam[h->oam_addr], src, low);
-    CopyBytes(&g_oam[h->oam_addr + low], src + low, count - low);
+    CopyBytes(&g_oam[h->oam_addr], src, count);
     h->oam_changed = ~0u;
   } else if (what == kVramWrap) {
     uint16_t p = h->vram_ptr, inc = h->vram_inc;
@@ -623,7 +622,7 @@ static bool FastDma(SnesDmaChannel *c, uint32_t count) {
     }
     h->cgram_ptr += count / 2;
     h->cgram_dirty = true;
-  } else if (c->bbad == 0x04 && (mode == 0 || mode == 2) && !(h->oam_addr & 1) &&
+  } else if (c->bbad == 0x04 && (mode == 0 || mode == 2) && !((h->oam_addr | count) & 1) &&
              h->oam_addr + count <= 0x220) {
     // The low table and then the high table, as the game uploads OAM.
     if (!h->oam_addr && count == 0x220 && !((uintptr_t)src & 3)) {

@@ -103,8 +103,8 @@ void CalculatePlmBlockCoords(uint16 k) {  // 0x848290
 }
 
 static void WriteLevelDataBlockTypeAndBts(uint16 k, uint16 a) {  // 0x8482B4
-  uint8 *v2 = &g_ram[0x10000 + k];
-  v2[3] = HIBYTE(a) | v2[3] & 0xF;
+  uint16 *block = LevelDataWord(k >> 1);
+  *block = (*block & 0x0fff) | (a & 0xff00);
   BTS[k >> 1] = a;
 }
 
@@ -112,7 +112,7 @@ static void WriteRowOfLevelDataBlockAndBTS(uint16 k, uint16 arg0, uint16 arg1, u
   uint16 v2 = plm_block_indices[k >> 1];
   uint16 v8 = v2 >> 1;
   for (int i = 0; i < arg2; i++) {
-    level_data[(v2 + i * 2) >> 1] = arg0;
+    *LevelDataWord(v8 + i) = arg0;
     BTS[v8 + i] = arg1;
   }
 }
@@ -306,10 +306,10 @@ static void ProcessPlmDrawInstruction(uint16 v0) {  // 0x84861E
     uint16 v4 = *p++;
     if (v4 & 0x8000) {
       for (int i = 0, t = room_width_in_blocks * 2; i < (uint8)v4; i++)
-        level_data[(dst + i * t) >> 1] = *p++;
+        *LevelDataWord((dst + i * t) >> 1) = *p++;
     } else {
       for (int i = 0; i < (uint8)v4; i++)
-        level_data[(dst + i * 2) >> 1] = *p++;
+        *LevelDataWord((dst >> 1) + i) = *p++;
     }
     if (!*p)
       break;

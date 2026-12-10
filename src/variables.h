@@ -1151,9 +1151,12 @@ extern int32 *cur_coll_amt32;
 // 16 bits, then has level_data's read wrap to bank $80's mirror of $7E:0000,
 // and BTS's read the open bus ($80:6401: what was on the bus last, the
 // instruction's bank byte, $7F), where indexing in C goes past g_ram's end.
-static inline uint16 LevelDataAt(uint16 i) {
+static inline uint16 *LevelDataWord(uint16 i) {
   uint16 x = (uint16)(i * 2);
-  return x == 0xfffe ? (uint16)(g_ram[0] | g_ram[1] << 8) : level_data[x >> 1];
+  return x == 0xfffe ? (uint16 *)g_ram : &level_data[x >> 1];
+}
+static inline uint16 LevelDataAt(uint16 i) {
+  return *LevelDataWord(i);
 }
 static inline uint8 BtsAt(uint32 i) {
   uint32 a = 0x6402 + i;
