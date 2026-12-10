@@ -54,6 +54,7 @@
 #include "convert.h"
 #include "display.h"
 #include "gba_hw.h"
+#include "ida_types.h"
 #include "snes_hw.h"
 #include "sm_rtl.h"
 #include "variables.h"
@@ -129,6 +130,10 @@ static bool squash = true;  // (the boot's Nintendo logo is a menu's)
 static uint8_t kSquashLine[kGbaLines];
 // Whether lines on show use Mode 7, and one that uses another mode, or -1.
 static bool frame_mode7;
+static bool title_gradient, had_title_gradient;
+enum { kSpriteText, kSpriteArt, kSpritePauseMap, kSpriteEquipment };
+static int squash_layout;
+static int ceres_floor_line;  // first GBA line of the tiled strip under Ridley's flyby
 static int text_line;
 static int y_offset = kMaxYOffset / 2;
 // SNES BG3 maps in GBA map slots 0 and 1, by BG3SC.
@@ -296,6 +301,16 @@ ROM_CODE static void SetSquashRanks(void) {
   }
 }
 
+// Squashed sprites' transformations, in OAM: unflipped and flipped top to
+// bottom. Lines are 3/4 as many.
+ROM_CODE static void SetSquashMatrices(void) {
+  for (int m = 0; m < 2; m++) {
+    int16_t p[4] = {256, 0, 0, m ? -341 : 341};
+    for (int i = 0; i < 4; i++)
+      GBA_OAM[(m * 4 + i) * 4 + 3] = p[i];
+  }
+}
+
 ROM_CODE void Render_Init(void) {
   for (int g = 0; g < kGbaLines; g++)
     kSquashLine[g] = g + kSquashTop;
@@ -303,6 +318,7 @@ ROM_CODE void Render_Init(void) {
   DmaFill32(GBA_VRAM, 0, 0x18000);
   for (int i = 0; i < 128; i++)
     GBA_OAM[i * 4] = 0x200;  // hidden
+  SetSquashMatrices();
   REG_DISPSTAT = kDispstatVBlankIrq;
 }
 
@@ -351,8 +367,19 @@ ROM_CODE static void BuildLineMode7(LineRegs *l, const PpuRegs *r, int s) {
   l->ctl.dispcnt = dispcnt;
   l->ctl.bgcnt[0] = l->ctl.bgcnt[1] = l->ctl.bgcnt[3] = 0;
   // 1024x1024, wrapping around unless the SNES's field is "large".
-  l->ctl.bgcnt[2] = 3 | kSbMode7 << 8 | 3 << 14 | (r->m7sel & 0x80 ? 0 : 1 << 13);
+  // OBJ priority 0 is behind the affine background. The others win ties with it.
+  l->ctl.bgcnt[2] = 2 | kSbMode7 << 8 | 3 << 14 | (r->m7sel & 0x80 ? 0 : 1 << 13);
   l->ctl.bld[0] = l->ctl.bld[1] = l->ctl.bld[2] = 0;
+  // The title adds a different fixed color on each line below the logo.
+  // BG0 holds that gradient in the unused text VRAM of this all-affine frame.
+  if (game_state == kGameState_1_OpeningCinematic && text_line < 0 && (dispcnt & (kDispcntBg0 << 2)) &&
+      r->cgadsub == 0x31 && !r->cgwsel && hdma_table_1[0]) {
+    title_gradient = true;
+    l->ctl.dispcnt |= kDispcntBg0;
+    l->ctl.bgcnt[0] = 3 << 2 | kSbBg1Lo << 8;
+    l->ctl.bld[0] = 1 | 1 << 6 | (4 | 16 | 32) << 8;
+    l->ctl.bld[1] = 16 | 16 << 8;
+  }
   l->ctl.win[0] = l->ctl.win[1] = 0;
   for (int i = 0; i < 8; i++)
     l->ctl.ofs[i] = 0;
@@ -606,7 +633,7 @@ ROM_CODE static uint8_t ColorMath(DisplaySegment *c, const PpuRegs *r) {
 
 // What the SNES's windows do in each of the GBA's regions (see Windows):
 // WININ, WINOUT, or 0 if nothing.
-ROM_CODE static uint32_t WindowRegions(const PpuRegs *r, uint8_t sub, bool blending) {
+ROM_CODE static uint32_t WindowRegions(const PpuRegs *r, uint8_t sub, bool blending, uint8_t targets) {
   bool fixed = sub & kFixedInWindows, tint = sub & kBlastTint, beam = sub & kBeamAdd;
   sub &= 7;
   int math_region = (r->cgwsel >> 4) & 3, clip_region = (r->cgwsel >> 6) & 3;
@@ -641,7 +668,9 @@ ROM_CODE static uint32_t WindowRegions(const PpuRegs *r, uint8_t sub, bool blend
       masked &= ~sub;
       used = true;
     }
-    if (no_math)
+    // A sub-screen overlay is transparent where the window masks every
+    // main-screen layer it can add to (the planet behind the file-select map).
+    if (no_math || !(targets & ~BlendLayers(masked)))
       masked |= sub;  // as the sub screen doesn't show
     used |= masked || (no_math && blending);
     bits[k] = (uint8_t)(0x1f & ~BlendLayers(masked)) | (no_math ? 0 : 0x20);
@@ -669,16 +698,20 @@ ROM_CODE static void Windows(DisplaySegment *c, const PpuRegs *r, uint8_t sub) {
   // The regions, for the settings: they change seldom, unlike the edges.
   static uint32_t last_key[3] IWRAM_BSS, regions IWRAM_BSS;
   bool blending = c->bld[0];
+  uint8_t targets = 0xff;
+  if (sub && sub <= 7 && !(r->cgadsub & 0x80) &&
+      (c->bld[0] & 0xff) == (0x40 | BlendLayers(sub)))
+    targets = (c->bld[0] >> 8) & (BlendLayers(r->tm) | 0x20);
   uint32_t key[3] = {
     r->wsel[0] | r->wsel[1] << 8 | r->wsel[2] << 16 | (uint32_t)r->wbglog << 24,
     r->wobjlog | r->tmw << 8 | r->tsw << 16 | (uint32_t)(r->cgwsel & 0xf0) << 24,
-    sub | blending << 8 | split_bg2 << 9,
+    sub | blending << 8 | split_bg2 << 9 | targets << 10,
   };
   if (key[0] != last_key[0] || key[1] != last_key[1] || key[2] != last_key[2]) {
     last_key[0] = key[0];
     last_key[1] = key[1];
     last_key[2] = key[2];
-    regions = WindowRegions(r, sub, blending);
+    regions = WindowRegions(r, sub, blending, targets);
   }
   if (!regions)
     return;
@@ -913,6 +946,17 @@ ROM_CODE static void BuildLineBesideMode7(LineRegs *l, int s, int g) {
     l->ctl.ofs[2 * i] = (uint16_t)in[i];
     l->ctl.ofs[2 * i + 1] = in[i] >> 16;
   }
+  // The SNES switches back to tiled BG2 for the floor below Ridley's
+  // affine picture. GBA Mode 1 can show that strip on its text BG1.
+  const PpuRegs *r = LINE_REGS(s);
+  if (room_ptr == 0xe0b5 && s >= 207 && (r->tm & 2) && !(r->inidisp & 0x80)) {
+    if (ceres_floor_line < 0)
+      ceres_floor_line = g;
+    l->ctl.dispcnt |= kDispcntBg0 << 1;
+    l->ctl.bgcnt[1] = 2 | 3 << 2 | kSbBg1Lo << 8;
+    l->ctl.ofs[2] = (uint16_t)in[3];
+    l->ctl.ofs[3] = in[3] >> 16;
+  }
   // BG2's identity, for what it's worth.
   l->stream[0] = 0x100;
   l->stream[1] = 0x100 << 16;
@@ -1022,6 +1066,10 @@ ROM_CODE static void UpdateYOffset(void) {
     int middle = kHudLines + (kGbaLines - kGbaHudLines) / 2 + y_offset;
     int away = feet - 21 - middle;
     target = y_offset + (away > 12 ? away - 12 : away < -12 ? away + 12 : 0);
+    // Frame the floor during Ridley's Mode 7 flyby. Keep Samus's head in
+    // view if she was above the ledge when the cutscene took control.
+    if (room_ptr == 0xe0b5 && ceres_status == 1 && reg_BGMODE_fake == 7)
+      target = (int16_t)(samus_y_pos - samus_y_radius - layer1_y_pos) - kHudLines;
     // Ceres's escape, in Ridley's room: its message (TIME BOMB SET!) is on
     // the SNES's lines 64-87, out of sight under the HUD as Samus stands on
     // the floor. In sight, but for her feet.
@@ -1536,6 +1584,15 @@ ROM_CODE static void KeepLayersOn(DisplaySegment *segs, int n) {
 // unpausing fades it back in (17, 18), as gameplay: the room unsquashed.
 ROM_CODE static void SetSquash(void) {
   static uint8_t waited;
+  int layout = kSpriteText;
+  if (game_state == kGameState_30_IntroCinematic)
+    layout = kSpriteArt;
+  else if (game_state >= kGameState_13_Pausing && game_state <= kGameState_16_Unpausing)
+    layout = EquipmentScreen() ? kSpriteEquipment : kSpritePauseMap;
+  if (layout != squash_layout) {
+    squash_layout = layout;
+    g_snes_hw.oam_changed = ~0u;
+  }
   bool want = game_state < 7 || (game_state > 12 && game_state < 17) || game_state > 18;
   if (want == squash) {
     waited = 0;
@@ -1690,6 +1747,8 @@ void Render_CaptureFrame(void) {
   uint8_t state_ends[kKeptEnds];
   _Static_assert(kGbaLines <= 255, "state_ends keeps GBA lines as bytes");
   int last_state = line_state[SnesLine(kGbaLines - 1)];
+  ceres_floor_line = -1;
+  title_gradient = false;
   frame_mode7 = false;
   text_line = -1;
   for (int g = 0, end, run = 0; g < kGbaLines; g = end, run++) {
@@ -1847,6 +1906,8 @@ ROM_CODE static void RecolorBlocks(uint32_t blocks, const uint8_t (*bd)[32],
   for (; blocks; blocks &= blocks - 1) {
     int c = __builtin_ctz(blocks) * 8;
     if (c >= 128) {
+      if (!bg3_palettes)
+        Recolor(GBA_BG_PALETTE + c, g_cgram + c, 8, bg12, full && bg12 == same);
       const uint8_t(*t)[32] = c < 192 ? same : o;
       Recolor(GBA_OBJ_PALETTE + c - 128, g_cgram + c, 8, t, full && t == same);
       continue;
@@ -1872,7 +1933,7 @@ ROM_CODE static void UpdatePalette(const PpuRegs *r, const PpuRegs *m, bool bg3_
   static uint32_t patches_tint;  // (the blast's color the patches have: see below)
   SnesHw *h = &g_snes_hw;
   int b = (r->inidisp & 0x80) ? 0 : (r->inidisp & 15);
-  uint32_t math = FixedMath(m);
+  uint32_t math = title_gradient && m->cgadsub == 0x31 ? 0 : FixedMath(m);
   // The blast's color, if BG3 (black) is its tint, for patching BG3's.
   uint32_t tint = BlastTint(m) == kBg3Black ? m->coldata[0] | m->coldata[1] << 5 | m->coldata[2] << 10 : 0;
   uint8_t subtracted = (subtract_color & 0x8000) && (m->cgwsel & 2) ? subtract_palettes : 0;
@@ -1881,6 +1942,8 @@ ROM_CODE static void UpdatePalette(const PpuRegs *r, const PpuRegs *m, bool bg3_
   // subtracted and for two frames more: the VBlank interrupt puts back the
   // colors of those it set (Display_Start), which can fall after this, if the
   // frame it did that for was slow to present.
+  if (had_title_gradient && !title_gradient)
+    h->cgram_changed |= 3u << 16;  // restore colors 128-143 borrowed by the title
   uint32_t blocks = h->cgram_changed, game_changed = blocks;
   h->cgram_changed = 0;
   h->cgram_dirty = false;
@@ -1947,7 +2010,7 @@ ROM_CODE static void UpdatePalette(const PpuRegs *r, const PpuRegs *m, bool bg3_
     RecolorBlocks(blocks, bd, bg12, o, b3, same, full, bg3_palettes);
   } else {
     Recolor(GBA_BG_PALETTE, g_cgram, 1, bd, full && bd == same);
-    Recolor(GBA_BG_PALETTE + 1, g_cgram + 1, 127, bg12, full && bg12 == same);
+    Recolor(GBA_BG_PALETTE + 1, g_cgram + 1, bg3_palettes ? 127 : 255, bg12, full && bg12 == same);
     Recolor(GBA_OBJ_PALETTE, g_cgram + 128, 64, same, full);
     Recolor(GBA_OBJ_PALETTE + 64, g_cgram + 192, 64, o, full && o == same);
     for (int p = 0; p < 8 && bg3_palettes; p++)
@@ -2312,20 +2375,12 @@ static const uint8_t kObjShapes[8][2] = {
 // The GBA priorities of SNES sprite priorities 0-3, 2 bits each: 3, 3, 2, 1.
 // With bg3_mid, 3 less: 3, 2, 1, 0.
 enum { kObjPriorities = 3 | 3 << 2 | 2 << 4 | 1 << 6, kObjPrioritiesMid = 3 | 2 << 2 | 1 << 4 };
+// The three foreground priorities share a level so OAM order resolves overlaps.
+enum { kMode7ObjPriorities = 3 | 2 << 2 | 2 << 4 | 2 << 6 };
 
 // The GBA's sprite heights and widths, by kObjShapes's codes.
 static const uint8_t kObjHeight[12] = {8, 16, 32, 64, 0, 0, 0, 0, 0, 0, 32, 64};
 static const uint8_t kObjWidth[12] = {8, 16, 32, 64, 0, 0, 0, 0, 0, 0, 16, 32};
-
-// Squashed sprites' transformations, in OAM: unflipped and flipped top to
-// bottom. Lines are 3/4 as many.
-ROM_CODE static void SetSquashMatrices(void) {
-  for (int m = 0; m < 2; m++) {
-    int16_t p[4] = {256, 0, 0, m ? -341 : 341};
-    for (int i = 0; i < 4; i++)
-      GBA_OAM[(m * 4 + i) * 4 + 3] = p[i];
-  }
-}
 
 // Sprite |e| (at |x|, of GBA shape |shape|) squashed, in OAM entry |o|; and
 // its first tile. Its middle goes where the SNES's would be, squashed
@@ -2422,20 +2477,19 @@ static uint32_t stacked_above[4], stacked_below[4];
 
 // UpdateOam's work for the sprites in |blocks| (4 each) when squashed, in
 // ROM: it's menus' and the like.
-ROM_CODE static void UpdateOamSquashed(uint32_t blocks, bool unused_hide) {
+ROM_CODE static void UpdateOamSquashed(uint32_t blocks, bool unused_hide, uint32_t priorities) {
   const uint8_t *shapes = kObjShapes[g_snes_hw.obsel >> 5];
   static uint8_t busy;
   int changed = 0;
   for (uint32_t b = blocks; b; b &= b - 1)
     changed++;
   busy = changed < 12 ? 0 : busy + (busy < 2);
-  if (busy < 2) {
+  if (busy < 2 && squash_layout != kSpriteArt) {
     memset(stacked_above, 0, sizeof(stacked_above));
     memset(stacked_below, 0, sizeof(stacked_below));
     FindStackedSprites(shapes, stacked_above, stacked_below);
   }
   const uint32_t *above = stacked_above, *below = stacked_below;
-  bool equipment = EquipmentScreen();
   for (int i = 0; i < 128; i++) {
     if (!(blocks >> (i >> 2) & 1))
       continue;
@@ -2448,13 +2502,15 @@ ROM_CODE static void UpdateOamSquashed(uint32_t blocks, bool unused_hide) {
     volatile uint16_t *o = &GBA_OAM[i * 4];
     int x = e[0] | (hi & 1) << 8, shape = shapes[hi >> 1];
     int up = above[i >> 5] >> (i & 31) & 1, down = below[i >> 5] >> (i & 31) & 1;
-    // Scaled, on the equipment screen; elsewhere a letter's halves kept
-    // whole, as the top or bottom of a 16-line sprite.
-    int stacked = equipment ? (up | down ? kScaled : 0)
-                            : up == down ? 0 : down ? kTopHalf : kBottomHalf;
+    // The prologue's small sprites are artwork, as are the shoulder buttons
+    // along the bottom of both pause screens. Scale those tiles with their neighbors.
+    bool artwork = squash_layout == kSpriteArt || (squash_layout >= kSpritePauseMap && e[1] >= 192);
+    int stacked = up == down ? 0 : down ? kTopHalf : kBottomHalf;
+    if (artwork || squash_layout == kSpriteEquipment)
+      stacked = artwork || up || down ? kScaled : 0;
     int tile = SquashSprite(o, e, x, shape, stacked);
     int priority = (e[3] >> 4) & 3;
-    o[2] = tile | (bg3_mid ? 3 - priority : (kObjPriorities >> (priority * 2)) & 3) << 10 |
+    o[2] = tile | ((priorities >> (priority * 2)) & 3) << 10 |
            ((e[3] >> 1) & 7) << 12;
   }
 }
@@ -2514,9 +2570,8 @@ static uint32_t samus_kept[4] EWRAM_BSS;
 // behind her (from rtl.c's note of her sprites). It is the one call in IWRAM's UpdateOam, to
 // keep it small: IWRAM is short, and this is in ROM. The sprites it put to Samus's priority
 // before, that UpdateOam may not have converted again, are put back first.
-ROM_CODE static void KeepSamusInFront(void) {
+ROM_CODE static void KeepSamusInFront(uint32_t priorities) {
   const uint8_t *shapes = kObjShapes[g_snes_hw.obsel >> 5];
-  uint32_t priorities = bg3_mid ? kObjPrioritiesMid : kObjPriorities;
   const uint32_t *sprites = (const uint32_t *)g_oam;
   for (int w = 0; w < 4; w++) {
     for (uint32_t bits = samus_kept[w]; bits; bits &= bits - 1) {
@@ -2535,20 +2590,20 @@ ROM_CODE static void KeepSamusInFront(void) {
 static void UpdateOam(void) {
   SnesHw *h = &g_snes_hw;
   static int last_y_off = -1;
-  static bool last_squash, last_bg3_mid;
+  static bool last_squash;
+  static uint32_t last_priorities;
+  uint32_t priorities = frame_mode7 ? kMode7ObjPriorities : bg3_mid ? kObjPrioritiesMid : kObjPriorities;
   int y_off = hud ? kHudBlankLines + y_offset : y_offset;
   // The sprites to convert: those the game changed (in blocks of 4: see
   // SnesHw), or all, if what they're converted by did.
   uint32_t blocks = h->oam_changed;
-  if (y_off != last_y_off || squash != last_squash || bg3_mid != last_bg3_mid)
+  if (y_off != last_y_off || squash != last_squash || priorities != last_priorities)
     blocks = ~0u;
   if (!blocks)
     return;
   h->oam_changed = 0;
   last_y_off = y_off;
-  last_bg3_mid = bg3_mid;
-  if (squash && !last_squash)
-    SetSquashMatrices();
+  last_priorities = priorities;
   last_squash = squash;
   uint32_t vblanks = g_vblank_count;
   const uint8_t *shapes = kObjShapes[h->obsel >> 5];
@@ -2556,7 +2611,7 @@ static void UpdateOam(void) {
   // they don't show: most of them, most of the time.
   bool unused_hide = kObjHeight[shapes[0]] <= 256 - 0xf0;
   if (squash) {
-    UpdateOamSquashed(blocks, unused_hide);
+    UpdateOamSquashed(blocks, unused_hide, priorities);
     if (g_vblank_count != vblanks || REG_VCOUNT < kGbaLines)
       h->oam_changed = ~0u;
     return;
@@ -2565,7 +2620,6 @@ static void UpdateOam(void) {
   // (the high half of the word).
   uint32_t shape[2] = {(shapes[0] >> 2) << 14 | (uint32_t)(shapes[0] & 3) << 30,
                        (shapes[1] >> 2) << 14 | (uint32_t)(shapes[1] & 3) << 30};
-  uint32_t priorities = bg3_mid ? kObjPrioritiesMid : kObjPriorities;
   const uint32_t *sprites = (const uint32_t *)g_oam;
   for (; blocks; blocks &= blocks - 1) {
     int block = __builtin_ctz(blocks);
@@ -2589,7 +2643,7 @@ static void UpdateOam(void) {
                                     (priorities >> (e >> 27 & 6) & 3) << 10;
     }
   }
-  KeepSamusInFront();
+  KeepSamusInFront(priorities);
   // The GBA takes writes to OAM in VBlank (or HBlank, with DISPCNT's bit 5)
   // only: if this ran past it, do all of them again next frame.
   if (g_vblank_count != vblanks || REG_VCOUNT < kGbaLines)
@@ -2684,6 +2738,73 @@ ROM_CODE static void ShowBeam(int brightness) {
   GBA_BG_PALETTE[128 + 4] = color;
 }
 
+// The flyby's last 17 SNES lines need at most four tile rows. In Mode 7
+// screen blocks 24-25 can hold a tile per cell of those rows and block 26
+// their map. BG0 continues to use its own tiles for the HUD.
+ROM_CODE static void DrawCeresFloor(const uint32_t *dirty, bool first) {
+  static uint16_t source[4 * 32] EWRAM_BSS;
+  if (first)
+    memset(source, 0xff, sizeof(source));
+  volatile uint32_t *tiles = (volatile uint32_t *)VRAM_SB(kSbBg1Hi);
+  for (int g = ceres_floor_line; g < kGbaLines;) {
+    int s = SnesLine(g);
+    const PpuRegs *r = LINE_REGS(s);
+    int by = s + 1 + VOFS(s, 1), bx = HOFS(s, 1) + kXOffset;
+    int row = (by >> 3) & 31;
+    for (int x = 0; x < 32; x++, bx += 8) {
+      uint16_t entry = BgEntry(r, 1, bx, by);
+      int col = (bx >> 3) & 31, slot = (row & 3) * 32 + col;
+      int addr = ((r->bgnba[0] >> 4 << 12) + (entry & 1023) * 16) & 0x7fff;
+      if (source[slot] != addr || ChunkDirty(dirty, addr >> kVramChunkShift)) {
+        Convert_Tiles4bpp(tiles + slot * 8, &g_vram[addr], 1);
+        source[slot] = addr;
+      }
+      VRAM_SB(kSbBg1Lo)[row * 32 + col] = slot | (entry & 0xc000) >> 4 | (entry & 0x1c00) << 2;
+    }
+    g += 8 - (by & 7);
+  }
+}
+
+// The title HDMA table (ConfigureTitleSequenceGradientHDMA) contains pairs
+// of scanline count and COLDATA. Its additive bands set green and blue
+// together, from 0 to 15. Each GBA tile row repeats across the screen.
+ROM_CODE static void DrawTitleGradient(bool init_map, int brightness) {
+  volatile uint32_t *tiles = (volatile uint32_t *)VRAM_SB(kSbBg1Hi);
+  if (init_map) {
+    for (int y = 0; y < kGbaLines / 8; y++) {
+      for (int x = 0; x < 32; x++)
+        VRAM_SB(kSbBg1Lo)[y * 32 + x] = 8 << 12 | y;
+    }
+  }
+  for (int i = 1; i < 16; i++) {
+    int c = Bright(i, brightness);
+    GBA_BG_PALETTE[128 + i] = c << 5 | c << 10;
+  }
+  int g = 0, end = 0;
+  for (int i = 0; g < kGbaLines && hdma_table_1[i]; i++) {
+    uint16_t entry = hdma_table_1[i];
+    int count = entry & 0xff;
+    if (!count)
+      break;
+    end += count;
+    uint32_t row = (entry >> 12) == 0xc ? (entry >> 8 & 15) * 0x11111111u : 0;
+    while (g < kGbaLines && SnesLine(g) < end)
+      tiles[g++] = row;
+  }
+  while (g < kGbaLines)
+    tiles[g++] = 0;
+}
+
+ROM_CODE static void UpdateCinematicLayers(const uint32_t *dirty) {
+  static bool had_floor;
+  if (ceres_floor_line >= 0)
+    DrawCeresFloor(dirty, !had_floor);
+  had_floor = ceres_floor_line >= 0;
+  if (title_gradient)
+    DrawTitleGradient(!had_title_gradient, conv.brightness);
+  had_title_gradient = title_gradient;
+}
+
 void Render_Present(void) {
   bool mode7 = frame_mode7, text = text_line >= 0;
   // The registers of a line with a tiled background mode, if any, for
@@ -2733,6 +2854,7 @@ void Render_Present(void) {
     ShowBeam(LINE_REGS(SnesLine(0))->inidisp & 15);
   if (text)
     UpdateMaps(r, dirty, conv.blank_tile != blank_before, !mode7);
+  UpdateCinematicLayers(dirty);
   if (h->vram_dirty) {
     memset(dirty, 0, sizeof(g_vram_dirty));
     h->vram_dirty = false;
